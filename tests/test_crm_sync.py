@@ -13,11 +13,11 @@ from models import (
 )
 
 
-def crm_record(crm_id, login, *, contacts=(), companies=(), status_id=None):
+def crm_record(crm_id, login, *, contacts=(), companies=(), status_id=None, name=None):
     fields = {"Логин": {"value": login}}
     return SimpleNamespace(
         id=crm_id,
-        name=f"entity {crm_id}",
+        name=name if name is not None else f"entity {crm_id}",
         status_id=status_id,
         custom_fields_values=fields,
         get_field=lambda key: fields.get(key, {}).get("value"),
@@ -40,7 +40,7 @@ def test_login_index_tracks_renames_and_merges():
     assert main.find_group_by_login("new", *index, redirects) is None
 
     redirects[10] = 20
-    assert main.find_group_by_login("new", *index, redirects) == 20
+    assert main.find_group_by_login("new", *index, redirects) is None
     assert main.find_group_by_id(1, index[0], redirects) == 20
 
 
@@ -157,3 +157,52 @@ def test_failed_export_rolls_back_writes_and_partial_sync_skips_cleanup(postgres
     with postgres.connect() as conn:
         assert dict(conn.execute(select(CRMCustomer.id, CRMCustomer.login)).all()) == {1: "new-login", 2: "stale"}
         assert list(conn.scalars(select(CRMLead.id))) == []
+
+
+def test_full_sync_deletes_marked_entities_present_in_export(postgres, monkeypatch):
+    with postgres.begin() as conn:
+        conn.execute(insert(CRMContact.__table__).values(id=301, name="УдАлИтЬ контакт", payload={}))
+        conn.execute(insert(CRMCompany.__table__).values(id=401, name="Existing company", payload={}))
+
+    customers = [
+        crm_record(1, "keep", contacts=[{"id": 301}, {"id": 302}],
+                   companies=[{"id": 401}, {"id": 401, "name": "Компания УДАЛИТЬ"}]),
+        crm_record(2, "remove", name="Покупатель: удалить"),
+    ]
+    leads = [crm_record(101, "keep", name="УДАЛИТЬ сделку")]
+    monkeypatch.setattr(main, "amocrm_get", lambda kind, **_: iter(customers if kind is Customer else leads))
+
+    main.collect_leads_customers(is_full=False)
+    with postgres.connect() as conn:
+        assert set(conn.scalars(select(CRMCustomer.id))) == {1, 2}
+        assert list(conn.scalars(select(CRMLead.id))) == [101]
+
+    main.collect_leads_customers()
+    with postgres.connect() as conn:
+        assert list(conn.scalars(select(CRMCustomer.id))) == [1]
+        assert list(conn.scalars(select(CRMLead.id))) == []
+        assert list(conn.scalars(select(CRMContact.id))) == [302]
+        assert list(conn.scalars(select(CRMCompany.id))) == []
+        assert list(conn.scalars(select(CRMCustomerContact.contact_id))) == [302]
+        assert list(conn.scalars(select(CRMCustomerCompany.company_id))) == []
+
+
+def test_customer_does_not_match_two_deals_in_same_group():
+    customers = ({}, {})
+    leads = ({101: (10, "same"), 102: (10, "same")}, {"same": {101, 102}})
+    rows, _, _ = main.collect_batch(
+        [crm_record(1, "same")],
+        is_full=True,
+        is_customer=True,
+        own_index=customers,
+        other_index=leads,
+        redirects={},
+    )
+
+    assert rows[1]["abstract_customer_id"] != 10
+
+
+def test_unique_login_match_resolves_merged_group():
+    index = ({101: (10, "same")}, {"same": {101}})
+    assert main.find_group_by_login("same", *index, {10: 20}) == 20
+    assert main.find_group_by_login("missing", *index, {}) is None

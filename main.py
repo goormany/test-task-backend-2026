@@ -1,7 +1,7 @@
 import logging
 from itertools import islice
 
-from sqlalchemy import BigInteger, bindparam, column, delete, func, select, text, update, values
+from sqlalchemy import BigInteger, and_, bindparam, column, delete, func, or_, select, text, update, values
 from sqlalchemy.dialects.postgresql import ARRAY, insert
 
 from abstract_customer import get_customer_json, get_lead_json
@@ -59,13 +59,12 @@ def find_group_by_login(login, by_id, ids_by_login, redirects):
     if not login:
         return None
 
-    group_id = None
-    for crm_id in ids_by_login.get(login, ()):
-        match = find_group_by_id(crm_id, by_id, redirects)
-        if group_id is not None and match != group_id:
-            return None
-        group_id = match
-    return group_id
+    matching_ids = ids_by_login.get(login, ())
+    if len(matching_ids) != 1:
+        return None
+
+    crm_id = next(iter(matching_ids))
+    return find_group_by_id(crm_id, by_id, redirects)
 
 
 def remember_match(index, crm_id, group_id, login):
@@ -194,6 +193,8 @@ def replace_links(connection, entity, link, owner_key, entity_key, refs_by_owner
         for ref in refs:
             crm_id = int(ref["id"])
             links.add((owner_id, crm_id))
+            if crm_id in entities and ref.get("name") is None:
+                continue
             entities[crm_id] = {
                 "id": crm_id,
                 "name": ref.get("name"),
@@ -202,10 +203,14 @@ def replace_links(connection, entity, link, owner_key, entity_key, refs_by_owner
 
     # Embedded references can contain only IDs. Keep details already migrated for those IDs.
     for batch in batches(entities.values()):
-        statement = insert(entity.__table__).values(batch).on_conflict_do_nothing(
-            index_elements=[entity.__table__.c.id],
-        )
-        connection.execute(statement)
+        entity_table = entity.__table__
+        statement = insert(entity_table).values(batch)
+        connection.execute(statement.on_conflict_do_update(
+            index_elements=[entity_table.c.id],
+            set_={"name": statement.excluded.name},
+            where=statement.excluded.name.is_not(None)
+            & entity_table.c.name.is_distinct_from(statement.excluded.name),
+        ))
 
     table = link.__table__
     connection.execute(delete(table).where(table.c[owner_key].in_(list(refs_by_owner))))
@@ -235,6 +240,11 @@ def merge_groups(connection, redirects):
         connection.execute(delete(groups).where(groups.c.id.in_([source for source, _ in batch])))
 
 
+def is_marked_for_deletion(name):
+    # Match the Cyrillic marker even when PostgreSQL runs with the C locale.
+    return func.translate(name, "УДАЛИТЬ", "удалить").contains("удалить")
+
+
 def delete_missing(connection, model, seen_ids):
     table = model.__table__
     exported = (
@@ -244,7 +254,7 @@ def delete_missing(connection, model, seen_ids):
     )
     was_exported = select(1).select_from(exported).where(exported.c.id == table.c.id).exists()
     connection.execute(
-        delete(table).where(~was_exported),
+        delete(table).where(or_(~was_exported, is_marked_for_deletion(table.c.name))),
         {"seen_ids": list(seen_ids)},
     )
 
@@ -256,13 +266,20 @@ def clean_full_sync(connection, seen_customers, seen_leads):
     contacts = CRMContact.__table__
     companies = CRMCompany.__table__
     groups = AbstractCustomer.__table__
-    connection.execute(delete(contacts).where(
-        ~select(CRMCustomerContact.contact_id).where(CRMCustomerContact.contact_id == contacts.c.id).exists(),
-        ~select(CRMLeadContact.contact_id).where(CRMLeadContact.contact_id == contacts.c.id).exists(),
-    ))
-    connection.execute(delete(companies).where(
+    has_customer = select(CRMCustomerContact.contact_id).where(
+        CRMCustomerContact.contact_id == contacts.c.id,
+    ).exists()
+    has_lead = select(CRMLeadContact.contact_id).where(
+        CRMLeadContact.contact_id == contacts.c.id,
+    ).exists()
+    connection.execute(delete(contacts).where(or_(
+        is_marked_for_deletion(contacts.c.name),
+        and_(~has_customer, ~has_lead),
+    )))
+    connection.execute(delete(companies).where(or_(
+        is_marked_for_deletion(companies.c.name),
         ~select(CRMCustomerCompany.company_id).where(CRMCustomerCompany.company_id == companies.c.id).exists(),
-    ))
+    )))
     connection.execute(delete(groups).where(
         ~select(CRMCustomer.id).where(CRMCustomer.abstract_customer_id == groups.c.id).exists(),
         ~select(CRMLead.id).where(CRMLead.abstract_customer_id == groups.c.id).exists(),
