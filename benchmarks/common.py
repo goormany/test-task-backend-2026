@@ -158,9 +158,9 @@ def main_cli(run, description):
     if args.customers < 1 or args.leads < 0 or args.payload_bytes < 0:
         parser.error("customers must be positive, leads and payload bytes non-negative")
     url = os.environ.get("SYNC_BENCH_DATABASE_URL", "")
-    if not url.startswith("postgresql+pg8000://"):
+    if not url.startswith("postgresql+psycopg2://"):
         parser.error("set SYNC_BENCH_DATABASE_URL to a PostgreSQL benchmark database "
-                     "using the postgresql+pg8000 driver")
+                     "using the postgresql+psycopg2 driver")
     if platform.system() != "Linux":
         parser.error("the RSS measurement requires Linux")
     print(json.dumps(run(args, url), ensure_ascii=False))

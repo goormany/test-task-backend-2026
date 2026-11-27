@@ -10,22 +10,24 @@
 
 ## Запуск
 
-Нужны Linux, зависимости проекта из `pyproject.toml` и отдельная тестовая
+Нужны Linux, зависимости из `requirements.txt` и отдельная тестовая
 PostgreSQL с правом создания схемы. Каждый запуск создаёт свою временную
 для замера схему, наполняет её и удаляет в конце.
 Используйте БД, выделенную для бенчмарка.
 
 ```bash
-export SYNC_BENCH_DATABASE_URL='postgresql+pg8000://bench:bench@localhost:5432/bench'
-uv run python -m benchmarks.sync_baseline --customers 200 --leads 500
-uv run python -m benchmarks.sync_optimized --customers 200 --leads 500
+python -m pip install -r requirements.txt
+
+export SYNC_BENCH_DATABASE_URL='postgresql+psycopg2://bench:bench@localhost:5432/bench'
+python -m benchmarks.sync_baseline --customers 200 --leads 500
+python -m benchmarks.sync_optimized --customers 200 --leads 500
 ```
 
 Если затраты приемлемы, тот же сценарий можно запустить с
 `--customers 20000 --leads 50000`. Размер синтетического поля payload
 по умолчанию составляет 1024 байта и задаётся через `--payload-bytes`.
 Для подключения через Unix-сокет также подходит URL вида
-`postgresql+pg8000://bench@/bench?unix_sock=/var/run/postgresql/.s.PGSQL.5432`.
+`postgresql+psycopg2://bench@/bench?host=/var/run/postgresql&port=5432`.
 
 ## Метрики и сравнение
 
@@ -39,4 +41,4 @@ uv run python -m benchmarks.sync_optimized --customers 200 --leads 500
 Для сопоставимого замера запустите обе команды на одной базе с одинаковыми
 параметрами. Для сравнения времени возьмите медиану нескольких прогонов
 каждой версии. Интеграционные проверки с тем же подключением запускаются
-через `uv run python -m pytest -q`.
+через `python -m pytest -q`.
