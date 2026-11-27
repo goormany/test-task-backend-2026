@@ -76,7 +76,12 @@ class BaseEntity:
         return str(self)
 
     def get_field(self, field_name):
-        return self.custom_fields_values.get(field_name, {}).get('value')
+        field = (self.custom_fields_values or {}).get(field_name) or {}
+        return field.get('value')
+
+    def as_dict(self):
+        derived_fields = {'contacts', 'companies', 'tags', '_new_next_date'}
+        return {name: value for name, value in vars(self).items() if name not in derived_fields}
 
     def set_field(self, field_name, field_value, field_id=None):
         custom_field = self.custom_fields_values.get(field_name)

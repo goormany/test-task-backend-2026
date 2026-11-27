@@ -1,4 +1,13 @@
 
+# Замер ночной синхронизации
+
+Оба бенчмарка вызывают `collect_leads_customers(is_full=True)` с одной
+синтетической выгрузкой CRM. `sync_baseline` запускает исходный сборщик
+с JSONB-массивами, а `sync_optimized` — текущий сборщик с таблицами
+`crm_*`. Перед каждым прогоном загружаются старые версии покупателей
+и сделок и одна устаревшая группа. После прогона проверяются число
+групп и обновление сущностей.
+
 ## Запуск
 
 Нужны Linux, зависимости проекта из `pyproject.toml` и отдельная тестовая
@@ -9,9 +18,7 @@ PostgreSQL с правом создания схемы. Каждый запус�
 ```bash
 export SYNC_BENCH_DATABASE_URL='postgresql+pg8000://bench:bench@localhost:5432/bench'
 uv run python -m benchmarks.sync_baseline --customers 200 --leads 500
-for sample in 1 2 3; do
-  uv run python -m benchmarks.sync_baseline --customers 1000 --leads 2500
-done > baseline-1000-2500.jsonl
+uv run python -m benchmarks.sync_optimized --customers 200 --leads 500
 ```
 
 Если затраты приемлемы, тот же сценарий можно запустить с
@@ -28,3 +35,8 @@ done > baseline-1000-2500.jsonl
 | `sql_executions`, `sql_by_verb` | Вызовы SQL на уровне курсора SQLAlchemy, всего и по типам. Один вызов executemany учитывается как один вызов курсора. |
 | `connection_commits` | COMMIT на соединении SQLAlchemy. Вызов ORM commit без транзакции через соединение сюда не попадает. |
 | `process_peak_rss_before_mib`, `process_peak_rss_after_mib` | Максимальный RSS Python-процесса с момента его запуска. Первое значение включает подготовку фикстуры, второе учитывает также синхронизацию. Память PostgreSQL измеряется отдельно. |
+
+Для сопоставимого замера запустите обе команды на одной базе с одинаковыми
+параметрами. Для сравнения времени возьмите медиану нескольких прогонов
+каждой версии. Интеграционные проверки с тем же подключением запускаются
+через `uv run python -m pytest -q`.

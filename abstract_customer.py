@@ -60,7 +60,7 @@ def get_lead_json(lead: Lead) -> dict:
     return {
         'general': {
             'id': lead.id,
-            'login': lead.custom_fields_values.get('Логин', {}).get('value'),
+            'login': lead.get_field('Логин'),
             'name': lead.name,
         },
         'api_value': lead.as_dict()
